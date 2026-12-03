@@ -11,3 +11,7 @@ desktop.ini
 
 # Claude Code — local-only settings (not for sharing)
 .claude/settings.local.json
+
+# Wrangler
+node_modules/
+.wrangler/

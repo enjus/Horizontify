@@ -95,3 +95,7 @@ Dark theme CSS custom properties on `:root`:
 - `--bg: #0f0f11`, `--surface: #1a1a1f`, `--surface-2: #25252d`
 - `--accent: #6c63ff` (purple), `--success: #3ecf8e`, `--warn: #f6ad55`, `--danger: #fc5c7d`
 - Fonts: **Syne 800** (headings), **DM Sans 400/500** (body), **DM Mono 400/500** (labels, mono text) — loaded from Google Fonts
+
+## Deployment
+
+Deployed as a static-assets-only Cloudflare Worker named `horizontify` via Workers Builds (Git integration): every push to `main` runs `npx wrangler deploy`. `wrangler.jsonc` serves the repo root; `.assetsignore` keeps everything except `index.html` from being published — add any new non-site file to it.

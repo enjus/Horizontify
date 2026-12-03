@@ -1,0 +1,6 @@
+{
+  "name": "horizontify",
+  "compatibility_date": "2026-12-01",
+  // Static site: serve the repo root as assets (see .assetsignore for exclusions)
+  "assets": { "directory": "." }
+}

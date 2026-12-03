@@ -356,7 +356,13 @@
     overflow: hidden;
   }
 
-  .btn-ratio {
+  .toggle-row {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .btn-ratio, .btn-format {
     padding: 6px 20px;
     background: transparent;
     color: var(--text-muted);
@@ -369,14 +375,16 @@
     transition: background 0.15s, color 0.15s;
   }
 
-  .btn-ratio + .btn-ratio { border-left: 1px solid var(--border); }
+  .btn-ratio + .btn-ratio,
+  .btn-format + .btn-format { border-left: 1px solid var(--border); }
 
-  .btn-ratio.active {
+  .btn-ratio.active, .btn-format.active {
     background: var(--surface-2);
     color: var(--text);
   }
 
-  .btn-ratio:not(.active):hover {
+  .btn-ratio:not(.active):hover,
+  .btn-format:not(.active):hover {
     background: var(--surface);
     color: var(--text);
   }
@@ -515,9 +523,15 @@
       <div class="badge-label">Notice</div>
       <div id="crop-message"></div>
     </div>
-    <div id="ratio-toggle" class="ratio-toggle" style="display:none">
-      <button class="btn-ratio active" data-ratio="0.75"   data-label="43" >4:3</button>
-      <button class="btn-ratio"        data-ratio="0.5625" data-label="169">16:9</button>
+    <div id="toggle-row" class="toggle-row" style="display:none">
+      <div id="ratio-toggle" class="ratio-toggle">
+        <button class="btn-ratio active" data-ratio="0.75"   data-label="43" >4:3</button>
+        <button class="btn-ratio"        data-ratio="0.5625" data-label="169">16:9</button>
+      </div>
+      <div id="format-toggle" class="ratio-toggle" title="PNG is lossless — larger files, best for print">
+        <button class="btn-format active" data-format="jpeg">JPEG</button>
+        <button class="btn-format"        data-format="png" >PNG</button>
+      </div>
     </div>
     <div class="action-row">
       <button class="btn-primary" id="download-btn">Download JPEG</button>
@@ -575,7 +589,8 @@ const BLUR_OVERSIZE_MULT = 2.5;
 const DARKEN_ALPHA       = 0.25;
 const SEPARATOR_ALPHA    = 0.15;
 const JPEG_QUALITY       = 0.92;
-const MAX_CANVAS_WIDTH   = 4096;
+const MAX_CANVAS_SIDE    = 16384;  // browser per-side canvas limit; photo is kept at native size below this
+const BG_WORK_W          = 640;    // background is blurred at this width, then upscaled (it's blurry anyway)
 const THUMB_W              = 240;
 const THUMB_H              = 180;
 const SMART_SUBJECT_FRAC   = 0.25;   // portrait photos: subject eyes ~25% from top of frame
@@ -588,6 +603,7 @@ const state = {
   landscapeURL:  null,   // object URL for already-landscape downloads
   ratio:         3/4,    // height/width multiplier for target aspect ratio
   ratioLabel:    '43',   // used in filenames ('43' or '169')
+  format:        'jpeg', // export format: 'jpeg' (lossy, small) or 'png' (lossless)
 };
 
 // ── DOM refs ───────────────────────────────────────────────────────────────
@@ -601,7 +617,8 @@ const cropBadge        = document.getElementById('crop-badge');
 const cropMessage      = document.getElementById('crop-message');
 const downloadBtn      = document.getElementById('download-btn');
 const resetBtn         = document.getElementById('reset-btn');
-const ratioToggle      = document.getElementById('ratio-toggle');
+const toggleRow        = document.getElementById('toggle-row');
+const formatToggle     = document.getElementById('format-toggle');
 const cropAlternatives = document.getElementById('crop-alternatives');
 const thumbSmart       = document.getElementById('thumb-smart');
 const thumbTop         = document.getElementById('thumb-top');
@@ -636,6 +653,10 @@ function initApp() {
     btn.addEventListener('click', () =>
       setRatio(parseFloat(btn.dataset.ratio), btn.dataset.label)
     );
+  });
+
+  document.querySelectorAll('.btn-format').forEach(btn => {
+    btn.addEventListener('click', () => setFormat(btn.dataset.format));
   });
 
   downloadBtn.addEventListener('click', onDownload);
@@ -706,7 +727,8 @@ function processImage(img) {
   if (W * state.ratio >= H) {
     hideProcessing();
     canvas.style.display = 'none';
-    ratioToggle.style.display = '';
+    toggleRow.style.display = '';
+    formatToggle.style.display = 'none';
     cropBadge.classList.add('visible');
     cropBadge.querySelector('.badge-label').textContent = 'Notice';
     const targetLabel = state.ratioLabel === '43' ? '4:3' : '16:9';
@@ -721,16 +743,30 @@ function processImage(img) {
 
   // Portrait — process
   canvas.style.display = 'block';
-  ratioToggle.style.display = '';
+  toggleRow.style.display = '';
+  formatToggle.style.display = '';
   cropBadge.classList.remove('visible');
-  downloadBtn.textContent = `Download ${state.ratioLabel === '43' ? '4:3' : '16:9'} JPEG`;
+  updateDownloadLabel();
 
-  const dims = computeCanvasDimensions(W, H);
-  canvas.width  = dims.canvasW;
-  canvas.height = dims.canvasH;
-
-  const ctx = canvas.getContext('2d');
+  // Keep the photo at native resolution. If the browser can't allocate a canvas
+  // that large (e.g. iOS Safari's ~16.7 MP limit), step down until it can.
+  let scale = Math.min(1, MAX_CANVAS_SIDE / H, MAX_CANVAS_SIDE / Math.round(H / state.ratio));
+  let dims, ctx;
+  for (;;) {
+    dims = computeCanvasDimensions(W, H, scale);
+    canvas.width  = dims.canvasW;
+    canvas.height = dims.canvasH;
+    ctx = canvas.getContext('2d');
+    if (canvasUsable(ctx, dims.canvasW, dims.canvasH) || scale < 0.1) break;
+    scale *= 0.8;
+  }
   renderPillarbox(ctx, img, dims);
+
+  if (dims.scale < 1) {
+    cropBadge.classList.add('visible');
+    cropBadge.querySelector('.badge-label').textContent = 'Notice';
+    cropMessage.textContent = `This browser couldn't hold a full-size canvas, so the photo was scaled to ${Math.round(dims.scale * 100)}%. The straight crops below are still full resolution.`;
+  }
 
   renderCropAlternatives(img);
 
@@ -758,27 +794,65 @@ function setRatio(ratio, label) {
   processImage(img);
 }
 
-function computeCanvasDimensions(imgW, imgH) {
-  const canvasW = Math.min(imgW, MAX_CANVAS_WIDTH);
-  const canvasH = Math.round(canvasW * state.ratio);
-  const scale   = Math.min(canvasW / imgW, canvasH / imgH);
+function setFormat(format) {
+  state.format = format;
+  document.querySelectorAll('.btn-format').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.format === format);
+  });
+  updateDownloadLabel();
+}
+
+function updateDownloadLabel() {
+  if (state.landscapeURL) return;
+  const ratioStr = state.ratioLabel === '43' ? '4:3' : '16:9';
+  downloadBtn.textContent = `Download ${ratioStr} ${state.format.toUpperCase()}`;
+}
+
+// Canvas is sized from the photo's native HEIGHT, so the photo is drawn 1:1
+// (no resampling) and the bars are purely added on the sides.
+function computeCanvasDimensions(imgW, imgH, scale = 1) {
   const imgDrawW = Math.round(imgW * scale);
   const imgDrawH = Math.round(imgH * scale);
+  const canvasH  = imgDrawH;
+  const canvasW  = Math.round(canvasH / state.ratio);
   const imgX     = Math.round((canvasW - imgDrawW) / 2);
-  const imgY     = Math.round((canvasH - imgDrawH) / 2);
-  return { canvasW, canvasH, imgDrawW, imgDrawH, imgX, imgY };
+  const imgY     = 0;
+  return { canvasW, canvasH, imgDrawW, imgDrawH, imgX, imgY, scale };
+}
+
+// Browsers silently produce a dead canvas when it exceeds their memory limit.
+function canvasUsable(ctx, w, h) {
+  if (!ctx) return false;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(w - 1, h - 1, 1, 1);
+  try {
+    return ctx.getImageData(w - 1, h - 1, 1, 1).data[3] === 255;
+  } catch (_) {
+    return false;
+  }
 }
 
 function renderPillarbox(ctx, img, dims) {
   const { canvasW, canvasH, imgDrawW, imgDrawH, imgX, imgY } = dims;
 
-  // 1. Blurred background (draw oversized to absorb blur edge bleed)
-  const blurRadius = Math.max(BLUR_RADIUS_BASE, Math.round(canvasW * 0.025));
+  // 1. Blurred background. Rendered on a small working canvas and upscaled —
+  //    the result is blurry by design, and blurring a full-res canvas is slow.
+  //    Drawn oversized to absorb blur edge bleed.
+  const workScale  = Math.min(1, BG_WORK_W / canvasW);
+  const workW      = Math.max(1, Math.round(canvasW * workScale));
+  const workH      = Math.max(1, Math.round(canvasH * workScale));
+  const blurRadius = Math.max(BLUR_RADIUS_BASE * workScale, workW * 0.025);
   const oversize   = Math.round(blurRadius * BLUR_OVERSIZE_MULT);
+  const work       = document.createElement('canvas');
+  work.width  = workW;
+  work.height = workH;
+  const wctx = work.getContext('2d');
+  wctx.filter = `blur(${blurRadius}px)`;
+  wctx.drawImage(img, -oversize, -oversize, workW + oversize * 2, workH + oversize * 2);
   ctx.save();
-  ctx.filter = `blur(${blurRadius}px)`;
-  ctx.drawImage(img, -oversize, -oversize, canvasW + oversize * 2, canvasH + oversize * 2);
-  ctx.filter = 'none';
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(work, 0, 0, canvasW, canvasH);
   ctx.restore();
 
   // 2. Dark overlay to separate blurred bars from foreground
@@ -790,11 +864,12 @@ function renderPillarbox(ctx, img, dims) {
   // 3. Original image — centered, sharp
   ctx.drawImage(img, imgX, imgY, imgDrawW, imgDrawH);
 
-  // 4. Subtle separator line around the centered image
+  // 4. Subtle separator lines just outside the photo's left/right edges,
+  //    so no photo pixels are painted over
   ctx.save();
-  ctx.strokeStyle = `rgba(255,255,255,${SEPARATOR_ALPHA})`;
-  ctx.lineWidth = 1;
-  ctx.strokeRect(imgX + 0.5, imgY + 0.5, imgDrawW - 1, imgDrawH - 1);
+  ctx.fillStyle = `rgba(255,255,255,${SEPARATOR_ALPHA})`;
+  ctx.fillRect(imgX - 1, imgY, 1, imgDrawH);
+  ctx.fillRect(imgX + imgDrawW, imgY, 1, imgDrawH);
   ctx.restore();
 }
 
@@ -892,7 +967,7 @@ function downloadCrop(img, W, cropH, offsetY, label) {
   const baseName = state.originalFile
     ? state.originalFile.name.replace(/\.[^.]+$/, '')
     : 'photo';
-  triggerDownload(off.toDataURL('image/jpeg', JPEG_QUALITY), `${baseName}_crop_${label}_${state.ratioLabel}.jpg`);
+  downloadCanvas(off, `${baseName}_crop_${label}_${state.ratioLabel}`);
 }
 
 // ── Download ───────────────────────────────────────────────────────────────
@@ -909,8 +984,18 @@ function onDownload() {
   }
 
   // Normal path
-  const dataURL = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
-  triggerDownload(dataURL, `${baseName}_horizontify_${state.ratioLabel}.jpg`);
+  downloadCanvas(canvas, `${baseName}_horizontify_${state.ratioLabel}`);
+}
+
+// Encodes in the selected format via toBlob (toDataURL chokes on large images)
+function downloadCanvas(cnv, baseFilename) {
+  const isPng = state.format === 'png';
+  cnv.toBlob(blob => {
+    if (!blob) { showError('Could not encode the image — it may be too large for this browser.'); return; }
+    const url = URL.createObjectURL(blob);
+    triggerDownload(url, `${baseFilename}.${isPng ? 'png' : 'jpg'}`);
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }, isPng ? 'image/png' : 'image/jpeg', isPng ? undefined : JPEG_QUALITY);
 }
 
 function triggerDownload(href, filename) {
@@ -959,7 +1044,7 @@ function resetToUpload() {
     t.width = 0; t.height = 0;
   });
 
-  ratioToggle.style.display = 'none';
+  toggleRow.style.display = 'none';
   cropBadge.classList.remove('visible');
   cropAlternatives.classList.remove('visible');
   resultZone.classList.remove('visible');

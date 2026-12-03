@@ -25,7 +25,7 @@ There are no tests, no linter config, and no build pipeline.
 Everything lives inline in `index.html`: CSS in `<style>`, JS in `<script>`. The sections in order:
 
 1. **Constants** — tuning values (`BLUR_RADIUS_BASE`, `BLUR_OVERSIZE_MULT`, `SMART_SUBJECT_FRAC`, etc.)
-2. **State** — single `state` object: `{ originalFile, originalImage, landscapeURL, ratio, ratioLabel }`
+2. **State** — single `state` object: `{ originalFile, originalImage, landscapeURL, ratio, ratioLabel, format }`
 3. **DOM refs** — captured once at module level (except download buttons, which are always fetched fresh by ID to survive `cloneNode` replacements)
 4. **Init / event wiring** — `initApp()` at the bottom
 5. **Canvas pipeline** — `computeCanvasDimensions → renderPillarbox`
@@ -35,17 +35,24 @@ Everything lives inline in `index.html`: CSS in `<style>`, JS in `<script>`. The
 ## Canvas rendering pipeline
 
 ```
-computeCanvasDimensions(imgW, imgH)
-  → canvasW = min(imgW, 4096)
-  → canvasH = round(canvasW × state.ratio)   // 0.75 for 4:3, 0.5625 for 16:9
-  → scale photo to fit, centered
+computeCanvasDimensions(imgW, imgH, scale = 1)
+  → canvasH = imgH × scale                  // photo keeps its native height
+  → canvasW = round(canvasH / state.ratio)  // 0.75 for 4:3, 0.5625 for 16:9
+  → photo drawn 1:1, centered horizontally — bars are purely additive
 
 renderPillarbox(ctx, img, dims)
-  1. Blurred background: draw oversized by (blurRadius × BLUR_OVERSIZE_MULT) to absorb edge bleed
+  1. Blurred background: blurred on a small BG_WORK_W-wide canvas (oversized by
+     blurRadius × BLUR_OVERSIZE_MULT to absorb edge bleed), then upscaled
   2. Dark overlay: rgba(0,0,0,0.25) to visually separate bars
-  3. Original image centered, sharp
-  4. 1px separator line around the centered image
+  3. Original image centered, sharp, unresampled
+  4. 1px separator lines just OUTSIDE the photo's left/right edges (never over photo pixels)
 ```
+
+**Quality invariant**: at `scale = 1` the photo region of the output is pixel-identical to the decoded original. `scale` only drops below 1 if the canvas would exceed `MAX_CANVAS_SIDE`, or if `canvasUsable()` detects the browser failed to allocate it (e.g. iOS Safari's ~16.7 MP limit); `processImage` then steps down by 0.8× and shows a notice.
+
+## Export format
+
+A `[JPEG] / [PNG]` toggle sets `state.format`. All downloads (pillarbox and crops) go through `downloadCanvas()`, which uses `toBlob` (not `toDataURL`, which fails on large images). PNG is lossless; JPEG uses `JPEG_QUALITY`. Canvas export always strips EXIF/ICC metadata.
 
 ## Crop alternatives
 
@@ -76,7 +83,8 @@ If `img.naturalWidth >= img.naturalHeight`, the image is treated as already land
 | `DARKEN_ALPHA` | 0.25 | Dark overlay opacity over blurred bars |
 | `SEPARATOR_ALPHA` | 0.15 | Opacity of the subtle edge line around centered image |
 | `JPEG_QUALITY` | 0.92 | `toDataURL` quality argument |
-| `MAX_CANVAS_WIDTH` | 4096 | Caps canvas width for very large images |
+| `MAX_CANVAS_SIDE` | 16384 | Browser per-side canvas limit; photo is downscaled only beyond this |
+| `BG_WORK_W` | 640 | Working width for blurring the background before upscaling |
 | `THUMB_W` | 240 | Thumbnail canvas width (px); height = `round(240 × state.ratio)` |
 | `SMART_SUBJECT_FRAC` | 0.25 | Fraction from top of frame where portrait eyes typically sit |
 | `SMART_CROP_EYE_FRAC` | 0.30 | Fraction from top of crop to place the eyes (headroom) |

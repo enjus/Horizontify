@@ -18,7 +18,7 @@ Drop or paste a photo. Horizontify will:
 - Let you **toggle between 4:3 and 16:9** at any time and re-download
 - If the photo is already wide enough for the chosen ratio, show a notice and offer the original for download
 
-All output is a high-quality JPEG (0.92 quality, capped at 4096px wide).
+The photo is kept at its native resolution — the blurred bars are added around it, never by shrinking it. Export as JPEG (0.92 quality) or lossless PNG.
 
 ## No build step
 
@@ -33,3 +33,7 @@ python -m http.server 8080
 ## Browser support
 
 Any modern browser with Canvas API support. Face detection (Smart crop upgrade) requires Chrome on Android or ChromeOS.
+
+## Deployment
+
+Hosted as a static Cloudflare Worker (`horizontify`). Every push to `main` redeploys automatically via Workers Builds; see `wrangler.jsonc` and `.assetsignore`.
